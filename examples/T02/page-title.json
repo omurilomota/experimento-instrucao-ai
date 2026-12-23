@@ -1,0 +1,20 @@
+{
+  "speclab": "0.2",
+  "task": "page.title",
+  "intent": {
+    "goal": "Match the browser tab title to the page name"
+  },
+  "acceptance": [
+    {
+      "id": "TITLE-001",
+      "text": "Tab title matches the page name"
+    }
+  ],
+  "evidence": [
+    {
+      "kind": "manual",
+      "ref": "TITLE-001",
+      "how": "Compare the tab title to the page heading"
+    }
+  ]
+}

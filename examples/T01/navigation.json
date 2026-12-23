@@ -1,0 +1,20 @@
+{
+  "speclab": "0.2",
+  "task": "navigation.filters",
+  "intent": {
+    "goal": "Keep navigation when a delayed filter update finishes"
+  },
+  "acceptance": [
+    {
+      "id": "NAV-001",
+      "text": "A delayed filter update does not undo navigation"
+    }
+  ],
+  "evidence": [
+    {
+      "kind": "manual",
+      "ref": "NAV-001",
+      "how": "Navigate away while a filter update is pending; confirm the destination stays active"
+    }
+  ]
+}

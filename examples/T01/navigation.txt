@@ -1,0 +1,3 @@
+Fix a navigation regression in React-admin. An outdated filter update undid the user's navigation.
+
+The user should remain on the page they navigated to, even when an earlier filter update finishes.
