@@ -44,7 +44,13 @@ npm run build
 npx esbuild cli/speclab.ts --bundle --platform=node --format=esm --outfile=bin/speclab.mjs
 node bin/speclab.mjs validate examples/T02/page-title.spec
 node bin/speclab.mjs convert examples/T02/page-title.spec --to json
+node bin/speclab.mjs check spec.spec --diff changes.diff
+# or read the diff straight from Git (tracked changes vs HEAD, or vs --base <rev>):
+node bin/speclab.mjs check spec.spec --git --base HEAD
 ```
+
+Paths quoted by Git (non-ASCII names, spaces, escapes) are decoded, so contracts behave the same
+on repositories with accented file names.
 
 ## Tests
 

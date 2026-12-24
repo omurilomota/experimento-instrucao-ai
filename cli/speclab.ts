@@ -1,3 +1,4 @@
+import { execFileSync } from "node:child_process";
 import { existsSync, readFileSync } from "node:fs";
 import { basename, dirname, join } from "node:path";
 import { parseArgs } from "node:util";
@@ -8,8 +9,11 @@ const HELP = `speclab - contracts for coding agents
   speclab validate <file> [--registry <file>] [--json]
   speclab convert <file> --to dsl|json|markdown|prose
   speclab check <file> --diff <file|->
+  speclab check <file> --git [--base <rev>]
 
 The format comes from the extension: .spec, .json or .md
+--git reads the tracked changes directly from Git (working tree and index
+against HEAD, or against --base <rev>) instead of a diff file.
 The registry defaults to speclab.registry.json next to the contract.
 Exit codes: 0 fine, 1 problems found, 2 wrong usage.`;
 
@@ -32,6 +36,8 @@ function main() {
       registry: { type: "string" },
       to: { type: "string" },
       diff: { type: "string" },
+      git: { type: "boolean" },
+      base: { type: "string" },
       json: { type: "boolean" },
       help: { type: "boolean", short: "h" },
     },
@@ -74,8 +80,24 @@ function main() {
     process.stdout.write(printers[values.to as Format](result.spec));
     return;
   }
-  if (!values.diff) stop("check needs --diff <file>, or --diff - to read from a pipe");
-  const findings = checkDiff(result.spec, read(values.diff));
+  if (values.git && values.diff) stop("use either --diff or --git, not both");
+  if (values.base && !values.git) stop("--base requires --git");
+  if (!values.diff && !values.git) stop("check needs --diff <file> (or - for a pipe) or --git [--base <rev>]");
+  let diffText: string;
+  if (values.git) {
+    const range = values.base ?? "HEAD";
+    try {
+      diffText = execFileSync("git", ["diff", "--no-color", "--find-renames", range], {
+        encoding: "utf8",
+        maxBuffer: 64 * 1024 * 1024,
+      });
+    } catch (e) {
+      stop(`git diff ${range} failed: ${((e as Error).message ?? "").split("\n")[0]}`);
+    }
+  } else {
+    diffText = read(values.diff!);
+  }
+  const findings = checkDiff(result.spec, diffText);
   if (!findings.length) console.log("Nothing to check: the diff is empty or the contract sets no limits.");
   for (const f of findings) console.log(`${f.result.padEnd(8)} ${f.rule}  ${f.detail}`);
   process.exitCode = findings.some((f) => f.result === "broken") ? 1 : 0;
