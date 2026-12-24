@@ -10,9 +10,11 @@ import {
   draftFromText,
   floorAfterPerfect,
   globToRegExp,
+  parseDiff,
   parsers,
   printers,
   runsNeeded,
+  unquoteGitPath,
 } from "../src/core";
 
 const codes = (src: string, registry: string | null = "{}") => analyze(src, "dsl", registry).diagnostics.map((d) => d.code);
@@ -74,6 +76,48 @@ test("diff check finds the broken rules", () => {
   assert.deepEqual(broken("M\tother/x.ts"), ["allow: other/x.ts"]);
   assert.deepEqual(broken("packages/dashboard/src/a.ts"), []);
   assert.deepEqual(checkDiff(spec!, ""), []);
+});
+
+test("quoted non-ASCII paths from git are decoded", () => {
+  // Git C-quotes paths with non-ASCII bytes when core.quotepath is on (the default).
+  const diff = [
+    'diff --git "a/packages/dashboard/src/portugu\\303\\252s.ts" "b/packages/dashboard/src/portugu\\303\\252s.ts"',
+    '--- "a/packages/dashboard/src/portugu\\303\\252s.ts"',
+    '+++ "b/packages/dashboard/src/portugu\\303\\252s.ts"',
+    "@@ -1 +1 @@",
+    "-const a = 1;",
+    "+const a = 2;",
+    'diff --git "a/packages/dashboard/src/caf\\303\\251.txt" "b/packages/dashboard/src/caf\\303\\251.txt"',
+    "new file mode 100644",
+    "--- /dev/null",
+    '+++ "b/packages/dashboard/src/caf\\303\\251.txt"',
+    "@@ -0,0 +1 @@",
+    "+novo",
+  ].join("\n");
+  const parsed = parseDiff(diff);
+  assert.deepEqual(parsed.files.map((f) => f.path), [
+    "packages/dashboard/src/português.ts",
+    "packages/dashboard/src/café.txt",
+  ]);
+  assert.deepEqual(parsed.files[0].added, ["const a = 2;"]);
+  assert.deepEqual(parsed.files[0].removed, ["const a = 1;"]);
+  assert.equal(parsed.files[1].change, "added");
+  assert.equal(unquoteGitPath('"a/portugu\\303\\252s.ts"'), "a/português.ts");
+  assert.equal(unquoteGitPath("plain.ts"), "plain.ts");
+});
+
+test("quoted paths in --name-status are decoded and checked against the contract", () => {
+  const { spec } = analyze(STARTER.source, "dsl", null);
+  const status = [
+    'M\t"packages/dashboard/tests/filters.reload.test.ts"',
+    'M\t"packages/dashboard/src/portugu\\303\\252s.ts"',
+  ].join("\n");
+  assert.deepEqual(parseDiff(status).files.map((f) => f.path), [
+    "packages/dashboard/tests/filters.reload.test.ts",
+    "packages/dashboard/src/português.ts",
+  ]);
+  const broken = checkDiff(spec!, status).filter((f) => f.result === "broken").map((f) => `${f.rule}: ${f.detail}`);
+  assert.deepEqual(broken, ["deny: packages/dashboard/tests/filters.reload.test.ts"]);
 });
 
 test("drafts the Portuguese request without inventing evidence", () => {

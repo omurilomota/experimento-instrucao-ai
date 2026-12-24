@@ -8,6 +8,56 @@ export interface ChangedFile {
   removed: string[];
 }
 
+const encoder = new TextEncoder();
+
+/** Decodes a path token as printed by Git: C-style quoted, with octal UTF-8 bytes for non-ASCII names. */
+export function unquoteGitPath(raw: string): string {
+  if (!(raw.startsWith('"') && raw.endsWith('"')) || raw.length < 2) return raw;
+  const inner = raw.slice(1, -1);
+  const bytes: number[] = [];
+  const push = (text: string) => bytes.push(...encoder.encode(text));
+  const escapes: Record<string, string> = { n: "\n", t: "\t", r: "\r", '"': '"', "\\": "\\", a: "\x07", b: "\b", f: "\f", v: "\v" };
+  for (let i = 0; i < inner.length; i++) {
+    const ch = inner[i];
+    if (ch !== "\\") {
+      push(ch);
+      continue;
+    }
+    const next = inner[++i];
+    if (next === undefined) break;
+    if (/[0-7]/.test(next)) {
+      let oct = next;
+      for (let k = 0; k < 2 && /[0-7]/.test(inner[i + 1] ?? ""); k++) oct += inner[++i];
+      bytes.push(parseInt(oct, 8));
+    } else {
+      push(escapes[next] ?? next);
+    }
+  }
+  return new TextDecoder().decode(new Uint8Array(bytes));
+}
+
+/** Splits a git header into tokens, keeping C-style quoted paths intact. */
+function splitGitTokens(line: string): string[] {
+  const tokens: string[] = [];
+  let i = 0;
+  while (i < line.length) {
+    while (line[i] === " ") i++;
+    if (i >= line.length) break;
+    if (line[i] === '"') {
+      let j = i + 1;
+      while (j < line.length && line[j] !== '"') j += line[j] === "\\" ? 2 : 1;
+      tokens.push(line.slice(i, j + 1));
+      i = j + 1;
+    } else {
+      let j = i;
+      while (j < line.length && line[j] !== " ") j++;
+      tokens.push(line.slice(i, j));
+      i = j;
+    }
+  }
+  return tokens;
+}
+
 /** Reads a full `git diff`, `git diff --name-status` or `git diff --name-only`. */
 export function parseDiff(src: string): { files: ChangedFile[]; full: boolean } {
   const files: ChangedFile[] = [];
@@ -16,23 +66,47 @@ export function parseDiff(src: string): { files: ChangedFile[]; full: boolean } 
   if (!full) {
     for (const line of src.split("\n").map((l) => l.trim()).filter(Boolean)) {
       const status = /^([AMDTUX]|[RC]\d*)\s+(.+)$/.exec(line);
-      if (!status) files.push(make(line));
-      else if (/^[RC]/.test(status[1])) {
-        const [from, to] = status[2].split(/\t+|\s{2,}/);
-        if (status[1][0] === "R") files.push(make(from, "deleted"));
-        if (to) files.push(make(to, "added"));
-      } else files.push(make(status[2], status[1] === "A" ? "added" : status[1] === "D" ? "deleted" : "modified"));
+      if (!status) {
+        files.push(make(unquoteGitPath(line)));
+        continue;
+      }
+      const rest = status[2];
+      const parts = rest.includes("\t")
+        ? rest.split(/\t+/).filter(Boolean)
+        : /\s{2,}/.test(rest)
+          ? rest.split(/\s{2,}/).filter(Boolean)
+          : splitGitTokens(rest);
+      const paths = parts.map(unquoteGitPath);
+      if (/^[RC]/.test(status[1])) {
+        if (status[1][0] === "R" && paths[0]) files.push(make(paths[0], "deleted"));
+        if (paths[1]) files.push(make(paths[1], "added"));
+      } else files.push(make(paths[0] ?? rest, status[1] === "A" ? "added" : status[1] === "D" ? "deleted" : "modified"));
     }
     return { files, full };
   }
   let current: ChangedFile | undefined;
   let inHunk = false;
   for (const line of src.split("\n")) {
-    const head = /^diff --git a\/(.+) b\/(.+)$/.exec(line);
-    if (head) {
+    const header = /^diff --git (.+)$/.exec(line);
+    let from: string | undefined;
+    let to: string | undefined;
+    if (header) {
+      const tokens = splitGitTokens(header[1]);
+      if (tokens.length === 2 && tokens[0].startsWith('"')) {
+        from = unquoteGitPath(tokens[0]).replace(/^a\//, "");
+        to = unquoteGitPath(tokens[1]).replace(/^b\//, "");
+      } else {
+        const plain = /^a\/(.+) b\/(.+)$/.exec(header[1]);
+        if (plain) {
+          from = plain[1];
+          to = plain[2];
+        }
+      }
+    }
+    if (from !== undefined && to !== undefined) {
       inHunk = false;
-      if (head[1] !== head[2]) files.push(make(head[1], "deleted"));
-      current = make(head[2], head[1] !== head[2] ? "added" : "modified");
+      if (from !== to) files.push(make(from, "deleted"));
+      current = make(to, from !== to ? "added" : "modified");
       files.push(current);
     } else if (!current) continue;
     else if (line.startsWith("@@")) inHunk = true;
